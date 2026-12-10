@@ -14,5 +14,6 @@ urlpatterns = [
     path("healthz/", healthz, name="healthz"),
     path("admin/", admin.site.urls),
     path("telegram/webhook/", webhook, name="telegram_webhook"),
+    path("api/", include("radar.urls")),
     path("", include("subscriptions.urls")),
 ]

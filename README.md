@@ -6,6 +6,7 @@ Job Radar watches the [DOU](https://jobs.dou.ua) vacancy feeds, matches new vaca
 
 - **Website** (Ukrainian UI): keywords, excluded words, 18 DOU categories, level (Intern ... Lead, read from the title), remote or cities (the ones vacancies actually list), minimum salary in USD (with or without vacancies that name none) and how fresh the list should be. Changes save at once, the list polls for new vacancies every minute and marks fresh ones. No account: a radar is a private link. A one-paragraph «Дані» page says what is stored and why, and a radar can be deleted there, which also unlinks the bot. On a phone the matches come first and the filters open as a bottom sheet. The site installs as an app (PWA): from the home-screen icon it opens your radar full screen, and without a connection it shows an offline page instead of the browser's error.
 - **Telegram bot**: one tap links the chat to the radar. Digests arrive on a clock-aligned schedule in your time zone (hourly ... daily, with quiet hours), and the bot can check right now, show the latest matches and edit the same filters in a single settings message.
+- **Public API**: read-only JSON search over the same vacancies, used by an MCP server for AI assistants.
 - **Background jobs** fetch the feeds every 30 minutes, send due digests and once a day mark vacancies that were closed on DOU.
 
 Stack: Python 3.13, Django 5.2, HTMX, Postgres (Neon) / SQLite, httpx, feedparser, BeautifulSoup, GitHub Actions, Vercel.
@@ -43,7 +44,7 @@ The website never scrapes. Web requests only read the database; everything that 
 
 | App | What it owns |
 | --- | --- |
-| `radar` | Sources (DOU feeds), vacancies, RSS parsing and fetching, keyword matching, search, closed-vacancy checks, DB locks |
+| `radar` | Sources (DOU feeds), vacancies, RSS parsing and fetching, keyword matching, search, the read-only JSON API, closed-vacancy checks, DB locks |
 | `subscriptions` | A radar (filters, schedule, linked chat), delivery records, the website (views, forms, HTMX fragments) |
 | `bot` | Telegram client, webhook, command and button handlers, the settings panel, digests |
 
@@ -61,6 +62,18 @@ The website never scrapes. Web requests only read the database; everything that 
 - **Plain Bot API over httpx** instead of a bot framework: the webhook is an ordinary Django view with a secret-header check, and the client is easy to fake in tests.
 - **An installable app without an app store.** A radar is a private link, so the app must open that link. Radar pages link their own web app manifest (`/s/<token>/manifest.webmanifest`) whose `start_url` is the radar; this works even where an installed app doesn't share cookies with the browser (iOS). The service worker is rendered by Django so it can list the hashed static names; a deploy changes them and with them the worker's version, which drops the old cache. It caches static files and an offline page only: pages and HTMX requests always go to the network, so nothing private or stale stays on the device (`subscriptions/pwa.py`).
 - **HTMX instead of a SPA.** Server-rendered templates with partial swaps: live polling, out-of-band updates of counters, auto-save. Everything still works as plain forms without JavaScript.
+
+## Public API
+
+A small read-only JSON API serves the same vacancy search to programs, for example the [MCP server](https://github.com/KIB101D/job-radar-mcp) that lets an AI assistant search DOU vacancies. It reuses `radar/search.py` and `radar/matching.py`, so a query returns exactly what the same filters return on the site. Only public vacancy data is exposed; radars and chats never leave the database.
+
+| Endpoint | What it returns |
+| --- | --- |
+| `GET /api/vacancies/` | Matching active vacancies, newest first. Filters: `q` and `exclude` (keywords, comma-separated), `category`, `remote=1`, `city`, `level` (intern ... lead), `salary_min` (USD) with `salary_unknown=0/1`, `days` (published within), `limit` (max 50), `offset` |
+| `GET /api/vacancies/<id>/` | One vacancy with its full description |
+| `GET /api/meta/` | Accepted categories and levels, popular cities, time of the last fetch |
+
+A bad parameter answers `400` with `{"error": ..., "param": ...}`, so a client (or a model) can fix exactly that parameter and retry.
 
 ## Running locally
 
@@ -99,7 +112,7 @@ Vercel (site + webhook) + Neon (Postgres) + GitHub Actions (jobs), all on free p
 
 ```
 config/            settings (env-driven), urls, test settings
-radar/             feeds, vacancies, fetcher, parser, matching, search, check_active
+radar/             feeds, vacancies, fetcher, parser, matching, search, check_active, public JSON API
 subscriptions/     radars, schedule, delivery, website views/forms, template tags, PWA (manifest, service worker)
 bot/               Telegram client, webhook, handlers, settings panel, digests
 templates/ static/ server-rendered UI, HTMX, small vanilla JS, CSS
